@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dispatch Admin Panel</title><meta name="robots" content="noindex,nofollow">
+<link rel="stylesheet" href="admin.css">
+</head><body>
+<div id="boot" class="skel">Loading admin panel...</div>
+
+<div id="gate" class="gate" hidden><div class="box" id="gbox"></div></div>
+
+<div id="app" hidden>
+  <div id="demoBar" class="demo" hidden>DEMO MODE: fake data, nothing here is saved or published.</div>
+  <div class="shell">
+    <aside class="side" id="side">
+      <div class="brand"><img src="images/logo.png" alt="Dispatch"><b>DISPATCH</b><small>ADMIN PANEL</small></div>
+      <nav id="nav"></nav>
+      <div class="promo"><span>Connecting Zambia<br>Through Logistics</span></div>
+    </aside>
+    <div class="scrim" id="scrim"></div>
+    <div class="main">
+      <div class="top">
+        <button class="menu-btn" id="menuBtn" aria-label="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+        <div class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="gs" type="search" placeholder="Search anything..." autocomplete="off" aria-label="Search everything"><div class="sres" id="gsr" hidden></div></div>
+        <div class="sp"></div>
+        <div class="who" style="position:relative"><button class="bell" id="bell" aria-label="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7 2.5 7h-17S6 15 6 9zM10 20a2 2 0 0 0 4 0"/></svg><i id="bellN" hidden>0</i></button><div class="pop" id="bellPop" hidden></div></div>
+        <div class="who"><button id="whoBtn"><span class="avatar" id="av">A</span><b id="whoName">Admin</b><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+          <div class="pop" id="whoPop" hidden></div></div>
+      </div>
+      <div class="content" id="view"></div>
+    </div>
+  </div>
+</div>
+<div id="layer"></div>
+
+<!-- starting data: used for the one-time "Import" and demo mode only -->
+<script src="loads-data.js"></script><script src="trucks-data.js"></script><script src="news-data.js"></script>
+<script type="module" src="admin.js"></script>
+</body></html>
