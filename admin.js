@@ -4,7 +4,8 @@ import { DEMO, MON, esc, fmtK, todayStr, fmtDate, DEFAULT_SETTINGS, commissionPc
 const $ = (s, r = document) => r.querySelector(s);
 const PER = 8;
 let store, me = null, seeded = false, settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
-const S = { loads: [], trucks: [], news: [], revenue: [] };
+const S = { loads: [], trucks: [], news: [], revenue: [], contacts: {} };
+let agentText = "", agentResult = null, agentBusy = false;
 const F = {};            // filters per view
 let route = "home", homeRange = "30", revRange = "30", keepLayer = false;
 
@@ -24,10 +25,11 @@ const IC = {
   arrow: '<path d="M9 5l7 7-7 7"/>',
   bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
   pin: '<path d="M12 22s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/>',
-  img: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 9"/>'
+  img: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 9"/>',
+  bot: '<rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1"/><path d="M9 13h.01M15 13h.01M9.5 16.2h5"/>'
 };
 const svg = (n, sw) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (sw || 2) + '" stroke-linecap="round" stroke-linejoin="round">' + IC[n] + '</svg>';
-const NAV = [["home", "Home", "home"], ["local", "Local Loads", "box"], ["outside", "Outside Loads", "globe"], ["news", "News", "news"], ["trucks", "Trucks Source", "truck"], ["revenue", "Revenue", "chart"], ["settings", "Settings", "gear"]];
+const NAV = [["home", "Home", "home"], ["local", "Local Loads", "box"], ["outside", "Outside Loads", "globe"], ["agent", "Loads Agent", "bot"], ["news", "News", "news"], ["trucks", "Trucks Source", "truck"], ["revenue", "Revenue", "chart"], ["settings", "Settings", "gear"]];
 
 /* ---------------- tiny helpers ---------------- */
 function toast(msg, bad) { const t = document.createElement("div"); t.className = "toast" + (bad ? " bad" : ""); t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 3200); }
@@ -133,7 +135,7 @@ function pager(total, page) {
   const a = total ? (page - 1) * PER + 1 : 0, z = Math.min(total, page * PER);
   return '<div class="foot"><span>Showing <b>' + a + ' - ' + z + '</b> of <b>' + total + '</b></span><div class="pg">' + b + '</div></div>';
 }
-const actBtns = (col, id) => '<td class="act"><button class="ib" data-act="edit" data-col="' + col + '" data-id="' + esc(id) + '">' + svg("edit") + 'Edit</button><button class="ib del" data-act="del" data-col="' + col + '" data-id="' + esc(id) + '">' + svg("trash") + 'Delete</button></td>';
+const actBtns = (col, id, pub) => '<td class="act">' + (pub ? '<button class="ib pub" data-act="publish" data-id="' + esc(id) + '">' + svg("bolt") + 'Publish</button>' : "") + '<button class="ib" data-act="edit" data-col="' + col + '" data-id="' + esc(id) + '">' + svg("edit") + 'Edit</button><button class="ib del" data-act="del" data-col="' + col + '" data-id="' + esc(id) + '">' + svg("trash") + 'Delete</button></td>';
 function tableBlock(heads, rows, total, page, emptyMsg) {
   if (!total) return '<div class="card"><div class="empty">' + esc(emptyMsg) + '</div></div>';
   const slice = rows.slice((page - 1) * PER, page * PER);
@@ -173,7 +175,7 @@ function loadRows(region) {
 }
 function loadsTable(region) {
   const f = loadFilters(region), rows = loadRows(region);
-  const html = rows.map(l => '<tr><td class="id">#' + esc(l.id) + '</td><td>' + esc(l.cargo) + '</td><td>' + esc(l.from) + '</td><td>' + esc(l.to) + '</td><td>' + esc(truckLabel(l)) + '</td><td class="b">' + esc(l.rate) + '</td><td>' + pill(LS[l.status] || "done", l.status) + '</td><td>' + fmtDate(l.posted) + '</td>' + actBtns("loads", l.id) + '</tr>');
+  const html = rows.map(l => '<tr><td class="id">#' + esc(l.id) + srcTag(l) + '</td><td>' + esc(l.cargo) + '</td><td>' + esc(l.from) + '</td><td>' + esc(l.to) + '</td><td>' + esc(truckLabel(l)) + '</td><td class="b">' + esc(l.rate) + '</td><td>' + pill(LS[l.status] || "done", l.status) + '</td><td>' + fmtDate(l.posted) + '</td>' + actBtns("loads", l.id, l.status === "Draft") + '</tr>');
   return tableBlock(["ID", "Cargo", "Loading from", "Offloading to", "Truck type", "Rate", "Status", "Date posted", "Actions"], html, rows.length, f.page, "No loads here yet. Tap Create Load to post one.");
 }
 function viewLoads(region) {
@@ -272,7 +274,7 @@ function viewSettings() {
 
 /* ---------------- forms ---------------- */
 function closeLayer() { $("#layer").innerHTML = ""; }
-function openForm({ title, fields, values = {}, submit = "Save", onSubmit, onOpen, datalists = "" }) {
+function openForm({ title, fields, values = {}, submit = "Save", onSubmit, onOpen, datalists = "", prefix = "" }) {
   const fh = fields.map(f => {
     const id = "f_" + f.k, v = values[f.k] != null ? values[f.k] : (f.def != null ? f.def : "");
     let inp;
@@ -282,7 +284,7 @@ function openForm({ title, fields, values = {}, submit = "Save", onSubmit, onOpe
     return '<div class="' + (f.full ? "full" : "") + '"><label for="' + id + '">' + esc(f.label) + (f.required ? " <i>*</i>" : "") + '</label>' + inp + (f.hint ? '<small>' + esc(f.hint) + '</small>' : "") + '<div class="fe" id="e_' + f.k + '"></div></div>';
   }).join("");
   $("#layer").innerHTML = '<div class="ov"><div class="mod" role="dialog" aria-modal="true" aria-label="' + esc(title) + '"><header><h2>' + esc(title) + '</h2><button class="x" type="button" data-close aria-label="Close">&times;</button></header>' +
-    '<form id="mf" novalidate><div class="fg">' + fh + '</div>' + datalists + '<div class="bt"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" type="submit">' + esc(submit) + '</button></div></form></div></div>';
+    '<form id="mf" novalidate>' + prefix + '<div class="fg">' + fh + '</div>' + datalists + '<div class="bt"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" type="submit">' + esc(submit) + '</button></div></form></div></div>';
   const form = $("#mf");
   form.addEventListener("submit", async e => {
     e.preventDefault();
@@ -307,7 +309,7 @@ function confirmBox(title, text, ok, fn) {
 
 const ST_LOAD = ["Active", "Pending", "Completed", "Draft"];
 function loadForm(region, ex) {
-  openForm({ title: ex ? "Edit load #" + ex.id : "Create load", submit: ex ? "Save changes" : "Publish load", values: ex || { region, status: "Active", posted: todayStr() },
+  openForm({ title: ex ? "Edit load #" + ex.id : "Create load", submit: ex ? "Save changes" : "Publish load", values: ex || { region, status: "Active", posted: todayStr() }, prefix: ex ? contactBlock(ex) : "",
     fields: [
       { k: "cargo", label: "Cargo", required: true, ph: "e.g. Cement", full: true },
       { k: "region", label: "Type", type: "select", options: [["local", "Local (within toll gates)"], ["outside", "Outside (borders)"]] },
@@ -367,14 +369,14 @@ function revForm(ex) {
 async function saveItem(col, id, data) {
   const isNew = !id; id = id || nextId(col, S[col]);
   await store.save(col, id, data);
-  const rec = { ...data, id }, i = S[col].findIndex(x => x.id === id); if (i >= 0) S[col][i] = rec; else S[col].unshift(rec);
+  const i = S[col].findIndex(x => x.id === id), rec = { ...(i >= 0 ? S[col][i] : {}), ...data, id }; if (i >= 0) S[col][i] = rec; else S[col].unshift(rec);
   toast(isNew ? "Saved" : "Changes saved"); render();
 }
 const NAMES = { loads: "load", trucks: "truck", news: "article", revenue: "revenue entry" };
 function editItem(col, id) {
   const ex = S[col].find(x => x.id === id); if (!ex) return;
   keepLayer = true; setTimeout(() => { keepLayer = false; }, 400);
-  if (col === "loads") { if (route !== ex.region) location.hash = "#/" + ex.region; loadForm(ex.region, ex); }
+  if (col === "loads") { if (route !== ex.region && route !== "agent") location.hash = "#/" + ex.region; loadForm(ex.region, ex); }
   else if (col === "trucks") { if (route !== "trucks") location.hash = "#/trucks"; truckForm(ex); }
   else if (col === "news") { if (route !== "news") location.hash = "#/news"; newsForm(ex); }
   else revForm(ex);
@@ -382,13 +384,16 @@ function editItem(col, id) {
 function delItem(col, id) {
   const ex = S[col].find(x => x.id === id); if (!ex) return;
   confirmBox("Delete this " + NAMES[col] + "?", (col === "revenue" ? "This removes the entry from your revenue totals." : "It will be removed from the website straight away.") + " This cannot be undone.", "Delete", async () => {
-    await store.remove(col, id); S[col] = S[col].filter(x => x.id !== id); toast("Deleted"); render();
+    await store.remove(col, id); S[col] = S[col].filter(x => x.id !== id);
+    if (col === "loads" && S.contacts[id]) { try { await store.remove("loadContacts", id); } catch (e) {} delete S.contacts[id]; }
+    toast("Deleted"); render();
   });
 }
 async function loadAll() {
-  const [l, t, n, r, st] = await Promise.all([store.list("loads"), store.list("trucks"), store.list("news"), store.list("revenue").catch(() => []), store.getMeta("state")]);
-  S.loads = l; S.trucks = t; S.news = n; S.revenue = r; seeded = !!(st && st.seeded);
-  const s = await store.getMeta("settings"); if (s && Array.isArray(s.bands) && s.bands.length === 3) settings = { bands: s.bands.map(b => ({ from: +b.from || 0, pct: +b.pct || 0 })) };
+  const [l, t, n, r, st, cs] = await Promise.all([store.list("loads"), store.list("trucks"), store.list("news"), store.list("revenue").catch(() => []), store.getMeta("state"), store.list("loadContacts").catch(() => [])]);
+  S.loads = l; S.trucks = t; S.news = n; S.revenue = r; seeded = !!(st && st.seeded); S.contacts = {}; cs.forEach(c => { S.contacts[c.id] = c; });
+  const s = await store.getMeta("settings"); if (s && Array.isArray(s.bands) && s.bands.length === 3) settings = { ...settings, bands: s.bands.map(b => ({ from: +b.from || 0, pct: +b.pct || 0 })) };
+  settings.autoUpload = !!(s && s.autoUpload);
 }
 async function doImport() {
   confirmBox("Import website data?", "This copies the loads, trucks and news that are on your website now into the database. After this, the website reads from the database.", "Import", async () => {
@@ -404,15 +409,82 @@ function doExport() {
 async function saveBands() {
   const b = settings.bands.map((x, i) => ({ from: i === 0 ? 0 : +$("#bf" + i).value || 0, pct: +$("#bp" + i).value || 0 }));
   if (!(b[1].from > 0 && b[2].from > b[1].from)) return toast("Each band must start higher than the one before.", true);
-  try { await store.setMeta("settings", { bands: b }); settings = { bands: b }; toast("Rates saved"); } catch (e) { toast(permMsg(e), true); }
+  try { await store.setMeta("settings", { bands: b }); settings = { ...settings, bands: b }; toast("Rates saved"); } catch (e) { toast(permMsg(e), true); }
+}
+
+
+/* ---------------- loads agent ---------------- */
+const srcTag = l => l.source === "agent" ? ' <span class="tag">Agent</span>' : l.source === "public-form" ? ' <span class="tag">Form</span>' : "";
+const queue = () => S.loads.filter(l => l.status === "Draft" && (l.source === "agent" || l.source === "public-form")).sort((a, b) => (b.posted || "").localeCompare(a.posted || "") || (a.id < b.id ? 1 : -1));
+const waLink = p => "https://wa.me/" + String(p || "").replace(/\D/g, "");
+function contactBlock(ex) {
+  const c = S.contacts[ex.id], fl = ex.agentFlags || [];
+  if (!c && !fl.length && !ex.source) return "";
+  const who = c ? [c.name, c.kind].filter(Boolean).map(esc).join(" &middot; ") : "";
+  return '<div class="ctx">' + (ex.source ? '<span class="tag">' + (ex.source === "public-form" ? "From the Add Load form" : "From the Loads Agent") + '</span>' : "") +
+    (c && (who || c.phone || c.email) ? '<div class="ckv">' + (who ? '<b>' + who + '</b>' : "") + (c.phone ? ' <a href="' + waLink(c.phone) + '" target="_blank" rel="noopener">' + esc(c.phone) + ' (WhatsApp)</a>' : "") + (c.email ? ' <a href="mailto:' + esc(c.email) + '">' + esc(c.email) + '</a>' : "") + '</div>' : "") +
+    (fl.length ? '<div class="flags">' + fl.map(f => '<span class="chip">' + esc(f) + '</span>').join("") + '</div>' : "") +
+    (c && c.raw ? '<details><summary>Original text</summary><pre>' + esc(c.raw) + '</pre></details>' : "") + '</div>';
+}
+function queueCard(l) {
+  const c = S.contacts[l.id], size = l.tonnes ? l.tonnes + " tonnes" : (l.truck || "size not stated"), fl = l.agentFlags || [];
+  return '<div class="qi"><div class="qh"><b>' + esc(l.cargo) + '</b>' + srcTag(l) + '<span class="pillx draft">Draft</span></div>' +
+    '<div class="qm">' + esc(l.from || "?") + ' &rarr; ' + esc(l.to || "?") + ' &middot; ' + esc(size) + ' &middot; <b>' + esc(l.rate || "no rate") + '</b>' + (l.payment ? ' &middot; ' + esc(l.payment) : "") + ' &middot; ' + (l.region === "outside" ? "Outside" : "Local") + '</div>' +
+    (c && (c.name || c.phone) ? '<div class="qc">' + esc(c.name || "") + (c.phone ? ' <a href="' + waLink(c.phone) + '" target="_blank" rel="noopener">' + esc(c.phone) + '</a>' : "") + '</div>' : "") +
+    (fl.length ? '<div class="flags">' + fl.map(f => '<span class="chip">' + esc(f) + '</span>').join("") + '</div>' : "") +
+    '<div class="qb"><button class="btn sm" data-act="publish" data-id="' + esc(l.id) + '">' + svg("bolt") + 'Publish</button><button class="ib" data-act="edit" data-col="loads" data-id="' + esc(l.id) + '">' + svg("edit") + 'Edit</button><button class="ib del" data-act="del" data-col="loads" data-id="' + esc(l.id) + '">' + svg("trash") + 'Delete</button></div></div>';
+}
+function viewAgent() {
+  const on = !!settings.autoUpload, q = queue();
+  const res = agentResult ? (agentResult.items.length ? '<div class="card panel"><h3>Agent result</h3><p class="sub">' + agentResult.items.length + ' load' + (agentResult.items.length === 1 ? "" : "s") + ' found' + (agentResult.skipped ? ", " + agentResult.skipped + " part" + (agentResult.skipped === 1 ? "" : "s") + " ignored (not loads)" : "") + '.</p><div class="res">' +
+    agentResult.items.map(r => '<div class="ri"><span class="pillx ' + (r.published ? "ok" : "draft") + '">' + (r.published ? "Published" : "Draft") + '</span><span><b>' + esc(r.load.cargo) + '</b> ' + esc(r.load.from || "?") + ' &rarr; ' + esc(r.load.to || "?") + ' &middot; ' + esc(r.load.rate || "no rate") +
+      (r.flags.length ? '<br><small>' + r.flags.map(f => esc(f.msg)).join(" &middot; ") + '</small>' : "") + '</span></div>').join("") + '</div></div>'
+    : '<div class="card panel"><h3>Nothing found</h3><p class="sub">The agent could not find a load in that text' + (agentResult.skipped ? " (" + agentResult.skipped + " part" + (agentResult.skipped === 1 ? "" : "s") + " ignored)" : "") + '. A load needs at least a route (from and to), a cargo or a rate.</p></div>') : "";
+  return hero({ tag: "Loads agent", title: "Loads Agent", sub: "Drop raw load information. The agent sorts it into loads and sends them to you to review." }) +
+    '<div class="card panel auto"><div class="rh"><div><h3>Auto upload: <span class="' + (on ? "onx" : "offx") + '">' + (on ? "ON" : "OFF") + '</span></h3><p class="sub" style="margin-bottom:0">' + (on ? "Clean loads go live straight away, including ones sent from the Add Load form. Anything unclear still waits for your review." : "Every load waits for your review as a draft. Switch on when you are busy.") + '</p></div>' +
+    '<button type="button" class="sw' + (on ? " on" : "") + '" data-act="toggle-auto" role="switch" aria-checked="' + on + '" aria-label="Auto upload"><i></i></button></div></div>' +
+    '<div class="card panel"><h3>Drop raw information</h3><p class="sub">Paste WhatsApp messages or notes. You can paste many loads at once.</p>' +
+    '<textarea id="agentText" class="drop" rows="7" placeholder="Example:&#10;Cement 34T Ndola to Mansa K18,000 70/30 call John 0977 123 456&#10;&#10;Maize 30T Lusaka to Ndola K19,000 50/50">' + esc(agentText) + '</textarea>' +
+    '<div class="row2"><button class="btn" data-act="agent-run"' + (agentBusy ? " disabled" : "") + '>' + svg("bot") + (agentBusy ? "Working..." : "Run agent") + '</button><button class="btn ghost" data-act="agent-clear">Clear</button></div></div>' + res +
+    '<div class="card panel"><h3>Awaiting your review <span class="cnt">' + q.length + '</span></h3><p class="sub">Drafts from the agent and the Add Load form. Publish when the details look right.</p>' +
+    (q.length ? '<div class="qlist">' + q.map(queueCard).join("") + '</div>' : '<div class="empty">Nothing waiting. New loads from the agent or the Add Load form will appear here.</div>') + '</div>';
+}
+async function toggleAuto() {
+  const next = !settings.autoUpload;
+  try { await store.setMeta("settings", { autoUpload: next }); settings.autoUpload = next; toast(next ? "Auto upload is ON" : "Auto upload is OFF"); render(); }
+  catch (e) { console.error(e); toast(permMsg(e), true); }
+}
+async function runAgent() {
+  const text = agentText.trim();
+  if (!text) return toast("Paste some load information first.", true);
+  if (!window.LoadsAgent) return toast("The agent did not load. Refresh the page.", true);
+  agentBusy = true; render();
+  const res = window.LoadsAgent.parseRaw(text), out = [];
+  try {
+    for (const it of res.items) {
+      const auto = !!settings.autoUpload && !it.critical, data = { ...it.load, status: auto ? "Active" : "Draft" }, id = nextId("loads", S.loads);
+      await store.save("loads", id, data); S.loads.unshift({ ...data, id });
+      const c = { ...it.contact, loadId: id };
+      if (c.name || c.phone || c.email || c.raw) { await store.save("loadContacts", id, c); S.contacts[id] = { ...c, id }; }
+      out.push({ id, load: data, flags: it.flags, published: auto });
+    }
+    agentText = ""; toast(out.length ? out.length + " load" + (out.length === 1 ? "" : "s") + " added" : "No loads found");
+  } catch (e) { console.error(e); toast(permMsg(e), true); }
+  agentResult = { items: out, skipped: res.skipped }; agentBusy = false; render();
+}
+async function publishLoad(id) {
+  const l = S.loads.find(x => x.id === id); if (!l) return;
+  try { await store.save("loads", id, { status: "Active" }); l.status = "Active"; toast("Published. It is on the website now."); render(); }
+  catch (e) { console.error(e); toast(permMsg(e), true); }
 }
 
 /* ---------------- router + render ---------------- */
 function render() {
+  if (!me) return;                       // nothing to draw until someone is signed in
   const v = $("#view"), r = route;
-  $("#nav").innerHTML = NAV.map(([k, l, ic]) => '<a href="#/' + k + '" class="' + (k === r ? "on" : "") + '">' + svg(ic) + l + '</a>').join("") + '<hr><button id="lo">' + svg("logout") + 'Logout</button>';
+  $("#nav").innerHTML = NAV.map(([k, l, ic]) => '<a href="#/' + k + '" class="' + (k === r ? "on" : "") + '">' + svg(ic) + l + (k === "agent" && queue().length ? '<b class="nb">' + queue().length + '</b>' : "") + '</a>').join("") + '<hr><button id="lo">' + svg("logout") + 'Logout</button>';
   $("#lo").onclick = () => store.logout();
-  v.innerHTML = r === "home" ? viewHome() : r === "local" || r === "outside" ? viewLoads(r) : r === "news" ? viewNews() : r === "trucks" ? viewTrucks() : r === "revenue" ? viewRevenue() : viewSettings();
+  v.innerHTML = r === "home" ? viewHome() : r === "agent" ? viewAgent() : r === "local" || r === "outside" ? viewLoads(r) : r === "news" ? viewNews() : r === "trucks" ? viewTrucks() : r === "revenue" ? viewRevenue() : viewSettings();
   v.querySelectorAll(".chart").forEach((c, i) => { const rr = revCompute(r === "home" ? homeRange : revRange); wireChart(c, rr.pts); });
   updateBell();
 }
@@ -421,7 +493,8 @@ function refreshTable() {
   area.innerHTML = route === "local" || route === "outside" ? loadsTable(route) : route === "trucks" ? trucksTable() : route === "news" ? newsTable() : revTable();
 }
 function currentF() { return route === "local" || route === "outside" ? F[route] : F[route]; }
-function onRoute() { const h = (location.hash || "#/home").replace(/^#\//, ""); route = NAV.some(n => n[0] === h) ? h : "home"; document.body.classList.remove("nav-open"); if (!keepLayer) closeLayer(); render(); window.scrollTo(0, 0); }
+function onRoute() {
+  if (!me) return; const h = (location.hash || "#/home").replace(/^#\//, ""); route = NAV.some(n => n[0] === h) ? h : "home"; document.body.classList.remove("nav-open"); if (!keepLayer) closeLayer(); render(); window.scrollTo(0, 0); }
 
 function updateBell() {
   const items = [["local", "Draft local loads", S.loads.filter(l => l.region === "local" && l.status === "Draft").length], ["outside", "Draft outside loads", S.loads.filter(l => l.region === "outside" && l.status === "Draft").length],
@@ -458,12 +531,17 @@ document.addEventListener("click", e => {
   else if (act === "new-news") newsForm();
   else if (act === "new-rev") revForm();
   else if (act === "reset") { const k = route; delete F[k]; render(); }
+  else if (act === "publish") publishLoad(a.dataset.id);
+  else if (act === "agent-run") runAgent();
+  else if (act === "agent-clear") { agentText = ""; agentResult = null; render(); }
+  else if (act === "toggle-auto") toggleAuto();
   else if (act === "import") doImport();
   else if (act === "export") doExport();
   else if (act === "save-bands") saveBands();
 });
 document.addEventListener("input", e => {
   const el = e.target; if (el.id === "gs") return globalSearch(el.value);
+  if (el.id === "agentText") { agentText = el.value; return; }
   if (el.dataset && el.dataset.f) { const f = currentF() || (route === "revenue" ? revFilters() : {}); f[el.dataset.f] = el.value; f.page = 1; refreshTable(); }
 });
 document.addEventListener("change", e => {
@@ -483,6 +561,7 @@ window.addEventListener("hashchange", onRoute);
 function showGate(html) { $("#boot").hidden = true; $("#app").hidden = true; $("#gate").hidden = false; $("#gbox").innerHTML = html; }
 const gateHead = '<img class="lg" src="images/logo.png" alt="Dispatch"><h1>Dispatch Admin</h1>';
 function showLogin(msg, ok) {
+  me = null;
   showGate(gateHead + '<p class="s">Sign in to manage the website.</p><form id="lf" novalidate><label for="le">Email</label><input id="le" type="email" autocomplete="username" inputmode="email"><label for="lp">Password</label><input id="lp" type="password" autocomplete="current-password">' +
     (msg ? '<div class="' + (ok ? "okm" : "err") + '">' + esc(msg) + '</div>' : "") + '<button class="btn" type="submit">Sign in</button></form><button class="lnk" id="lfg" type="button">Forgot password?</button>' + (SITE_URL ? '<a class="lnk" href="' + esc(SITE_URL) + '">&larr; Back to website</a>' : ''));
   $("#lf").onsubmit = async e => {
@@ -493,6 +572,7 @@ function showLogin(msg, ok) {
   $("#lfg").onclick = async () => { const em = $("#le").value.trim(); if (!em) return showLogin("Type your email first, then tap Forgot password."); try { await store.reset(em); showLogin("Reset link sent. Check your inbox and spam folder.", true); } catch (err) { showLogin(store.friendly(err)); } };
 }
 function showDenied(u) {
+  me = null;
   showGate(gateHead + '<p class="s">This account is not an administrator yet.</p><ol><li>In the Firebase console open <b>Firestore Database</b>.</li><li>Create a collection called <code>admins</code>.</li><li>Add a document whose ID is exactly this user ID:<br><code>' + esc(u.uid) + '</code></li><li>Add one field, for example <code>role</code> = <code>owner</code>, save, then refresh this page.</li></ol><button class="btn ghost" id="dn">Sign out</button>');
   $("#dn").onclick = () => store.logout();
 }

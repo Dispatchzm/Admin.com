@@ -21,9 +21,34 @@ its OWN GitHub repository so it has its own address.
           match /databases/{database}/documents {
             function signedIn() { return request.auth != null; }
             function isAdmin() { return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+            function autoOn() { return get(/databases/$(database)/documents/meta/settings).data.autoUpload == true; }
+            function shortText(v, n) { return v is string && v.size() <= n; }
+            function goodLoad() {
+              let d = request.resource.data;
+              return d.keys().hasOnly(['region','cargo','tonnes','truck','from','to','payment','totalLoads','rate','note','status','posted','source','agentFlags'])
+                && d.source == 'public-form'
+                && d.region in ['local','outside']
+                && d.status in ['Draft','Active']
+                && (d.status == 'Draft' || autoOn())
+                && shortText(d.cargo, 80) && d.cargo.size() > 0
+                && shortText(d.from, 80) && d.from.size() > 0
+                && shortText(d.to, 80) && d.to.size() > 0
+                && shortText(d.rate, 60) && (d.status == 'Draft' || d.rate.size() > 0)
+                && shortText(d.tonnes, 20) && shortText(d.truck, 60) && shortText(d.payment, 40)
+                && shortText(d.totalLoads, 40) && shortText(d.note, 300) && shortText(d.posted, 10)
+                && d.agentFlags is list && d.agentFlags.size() <= 10;
+            }
+            function goodContact() {
+              let d = request.resource.data;
+              return d.keys().hasOnly(['loadId','name','phone','email','kind','raw','source'])
+                && d.source == 'public-form'
+                && shortText(d.name, 80) && shortText(d.phone, 30) && shortText(d.email, 80)
+                && shortText(d.kind, 20) && shortText(d.raw, 2500) && shortText(d.loadId, 40);
+            }
             match /admins/{uid} { allow read: if signedIn() && request.auth.uid == uid; allow write: if false; }
             match /users/{uid} { allow read, write: if signedIn() && request.auth.uid == uid; allow read: if isAdmin(); }
-            match /loads/{id}   { allow read: if signedIn(); allow write: if isAdmin(); }
+            match /loads/{id} { allow read: if signedIn(); allow create: if isAdmin() || goodLoad(); allow update, delete: if isAdmin(); }
+            match /loadContacts/{id} { allow read: if isAdmin(); allow create: if isAdmin() || goodContact(); allow update, delete: if isAdmin(); }
             match /trucks/{id}  { allow read: if signedIn(); allow write: if isAdmin(); }
             match /news/{id}    { allow read: if resource.data.status == 'Published' || isAdmin(); allow write: if isAdmin(); }
             match /revenue/{id} { allow read, write: if isAdmin(); }
@@ -52,3 +77,19 @@ DAILY USE
    are paid. Settings > Download backup saves a copy of everything.
 
 Preview with fake data (nothing is saved): add  ?demo=1  to the address.
+
+LOADS AGENT (admin > Loads Agent)
+   - DROP RAW INFO: paste WhatsApp messages or notes (one or many loads). The agent
+     picks out cargo, tonnes, from, to, rate, payment terms, truck type, contact
+     name and phone, and decides Local or Outside. Phone numbers are kept private
+     (never shown on the public site). Chat that is not a load is ignored.
+   - ADD LOAD FORM: what shippers send on the Add Load page goes through the same
+     checks and lands in the same "Awaiting your review" list (and can still be sent
+     on WhatsApp too).
+   - REVIEW: open Loads Agent, check the card, tap Publish (or Edit first).
+   - AUTO UPLOAD switch (top of the Loads Agent page): OFF = everything waits as a
+     draft. ON = clean loads go live straight away, even when you are offline.
+     Loads the agent is unsure about (no rate, route unclear, web links, spam) ALWAYS
+     stay as drafts. Turn it OFF if you ever see junk arriving.
+   - The agent is a careful rule-based reader, not an AI. It is good with common
+     formats; when unsure it flags the load instead of guessing silently.
