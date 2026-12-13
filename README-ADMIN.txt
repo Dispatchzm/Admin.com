@@ -93,3 +93,15 @@ LOADS AGENT (admin > Loads Agent)
      stay as drafts. Turn it OFF if you ever see junk arriving.
    - The agent is a careful rule-based reader, not an AI. It is good with common
      formats; when unsure it flags the load instead of guessing silently.
+
+BULK OPERATIONS (Local Loads, Outside Loads, Trucks Source, News, Revenue, Loads Agent queue)
+   - Tick the box on any row, or the box in the table heading to tick every row on the page.
+     When a page is fully ticked, tap "Select all N" to include every page.
+   - A dark bar appears: pick a new status and tap Apply, or tap Delete.
+       Loads: Available / Pending / Taken / Draft (hidden from the website)
+       Trucks: Available / Trucks wanted / On route / Unavailable / Hidden
+       News: Published / Draft          Revenue: Delete only
+   - Searching or filtering only ever affects the rows you can see: rows hidden by a
+     filter are never changed. Big changes (more than 10) and every Delete ask first.
+   - Load status words: Available = live on the website, Taken = closed,
+     Pending = assigned, Draft = hidden.

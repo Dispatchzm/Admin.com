@@ -38,6 +38,20 @@ const opt = (list, cur, first) => '<option value="">' + esc(first) + '</option>'
 const norm = s => String(s || "").toLowerCase();
 const truckLabel = l => l.tonnes ? l.tonnes + " Ton" : (l.truck || "-");
 const LS = { Active: "ok", Pending: "pend", Completed: "done", Draft: "draft" };
+const LABEL = { Active: "Available", Pending: "Pending", Completed: "Taken", Draft: "Draft" };
+const lbl = s => LABEL[s] || s;
+const LOAD_STATUS = [["Active", "Available"], ["Pending", "Pending"], ["Completed", "Taken"], ["Draft", "Draft (hidden)"]];
+/* ---- bulk selection ---- */
+const SEL = {};
+const selSet = k => SEL[k] || (SEL[k] = new Set());
+const BULK_LOAD = [["Active", "Available (live on website)"], ["Pending", "Pending"], ["Completed", "Taken"], ["Draft", "Draft (hide from website)"]];
+const BULK = {
+  local: { col: "loads", noun: "load", options: BULK_LOAD }, outside: { col: "loads", noun: "load", options: BULK_LOAD },
+  trucks: { col: "trucks", noun: "truck", options: [["Available", "Available"], ["Trucks wanted", "Trucks wanted"], ["On Route", "On route"], ["Unavailable", "Unavailable"], ["Hidden", "Hidden (hide from website)"]] },
+  news: { col: "news", noun: "article", options: [["Published", "Published (live)"], ["Draft", "Draft (hide)"]] },
+  revenue: { col: "revenue", noun: "entry", options: null },
+  agent: { col: "loads", noun: "load", queue: true }
+};
 const TS = { Available: "ok", "Trucks wanted": "ok", "On Route": "pend", Unavailable: "done", Hidden: "draft" };
 const NS = { Published: "ok", Draft: "done" };
 const pill = (cls, t) => '<span class="pillx ' + cls + '">' + esc(t) + '</span>';
@@ -136,12 +150,37 @@ function pager(total, page) {
   return '<div class="foot"><span>Showing <b>' + a + ' - ' + z + '</b> of <b>' + total + '</b></span><div class="pg">' + b + '</div></div>';
 }
 const actBtns = (col, id, pub) => '<td class="act">' + (pub ? '<button class="ib pub" data-act="publish" data-id="' + esc(id) + '">' + svg("bolt") + 'Publish</button>' : "") + '<button class="ib" data-act="edit" data-col="' + col + '" data-id="' + esc(id) + '">' + svg("edit") + 'Edit</button><button class="ib del" data-act="del" data-col="' + col + '" data-id="' + esc(id) + '">' + svg("trash") + 'Delete</button></td>';
-function tableBlock(heads, rows, total, page, emptyMsg) {
-  if (!total) return '<div class="card"><div class="empty">' + esc(emptyMsg) + '</div></div>';
-  const slice = rows.slice((page - 1) * PER, page * PER);
-  return '<div class="card"><div class="tbl"><table><thead><tr>' + heads.map(h => '<th' + (h === "Actions" ? ' style="text-align:right"' : "") + '>' + h + '</th>').join("") + '</tr></thead><tbody>' + slice.join("") + '</tbody></table></div>' + pager(total, page) + '</div>';
+const cbox = (id, extra) => '<input type="checkbox" class="cb" data-sel="' + esc(id) + '"' + (selSet(route).has(id) ? " checked" : "") + ' aria-label="Select ' + esc(id) + '"' + (extra || "") + '>';
+function bulkBar(ids, page) {
+  const cfg = BULK[route]; if (!cfg) return "";
+  const set = selSet(route); [...set].forEach(id => { if (!ids.includes(id)) set.delete(id); });      // only rows that still match the filters
+  const n = set.size, pageIds = ids.slice((page - 1) * PER, page * PER), allPage = pageIds.length && pageIds.every(id => set.has(id));
+  let h = "";
+  if (n) {
+    h += '<div class="bulk"><b>' + n + ' selected</b>';
+    if (cfg.queue) h += '<button class="btn sm" data-act="bulk-publish">' + svg("bolt") + 'Publish selected</button>';
+    else if (cfg.options) h += '<select id="bulkStatus" aria-label="Change status"><option value="">Change status to...</option>' + cfg.options.map(([v, l]) => '<option value="' + esc(v) + '">' + esc(l) + '</option>').join("") + '</select><button class="btn sm" data-act="bulk-apply">Apply</button>';
+    h += '<button class="btn sm danger" data-act="bulk-del">' + svg("trash") + 'Delete</button><button class="ib" data-act="bulk-clear">Clear</button></div>';
+  }
+  if (allPage && ids.length > pageIds.length && n < ids.length) h += '<div class="bulkhint">All ' + pageIds.length + ' on this page are selected. <button class="lnkb" data-act="bulk-all">Select all ' + ids.length + '</button></div>';
+  else if (n && n === ids.length && ids.length > pageIds.length) h += '<div class="bulkhint">All ' + ids.length + ' are selected.</div>';
+  return h;
 }
-
+function tableBlock(heads, rows, total, page, emptyMsg, ids) {
+  if (!total) return '<div class="bulkwrap"></div><div class="card"><div class="empty">' + esc(emptyMsg) + '</div></div>';
+  ids = ids || []; const start = (page - 1) * PER, slice = rows.slice(start, page * PER);
+  const body = slice.map((r, i) => { const id = ids[start + i]; return id == null ? r : r.replace("<tr>", '<tr' + (selSet(route).has(id) ? ' class="sel"' : "") + '><td class="ck">' + cbox(id) + '</td>'); });
+  return '<div class="bulkwrap">' + bulkBar(ids, page) + '</div><div class="card"><div class="tbl"><table><thead><tr><th class="ck"><input type="checkbox" id="selAll" aria-label="Select all on this page"></th>' +
+    heads.map(h => '<th' + (h === "Actions" ? ' style="text-align:right"' : "") + '>' + h + '</th>').join("") + '</tr></thead><tbody>' + body.join("") + '</tbody></table></div>' + pager(total, page) + '</div>';
+}
+const currentIds = () => route === "local" || route === "outside" ? loadRows(route).map(x => x.id) : route === "trucks" ? truckRows().map(x => x.id) : route === "news" ? newsRows().map(x => x.id) : route === "revenue" ? revRows().map(x => x.id) : route === "agent" ? queue().map(x => x.id) : [];
+function syncSel() {
+  const ids = currentIds(), f = currentF() || {}, page = route === "agent" ? 1 : (f.page || 1), pageIds = route === "agent" ? ids : ids.slice((page - 1) * PER, page * PER), set = selSet(route);
+  const wrap = $(".bulkwrap"); if (wrap) wrap.innerHTML = bulkBar(ids, page);
+  const all = $("#selAll"); if (all) { const c = pageIds.filter(id => set.has(id)).length; all.checked = !!pageIds.length && c === pageIds.length; all.indeterminate = c > 0 && c < pageIds.length; }
+  document.querySelectorAll("tbody tr").forEach(tr => { const cb = tr.querySelector(".cb"); if (cb) tr.classList.toggle("sel", cb.checked); });
+  if (route === "agent") { const q = $("#queueArea"); if (q) q.innerHTML = queueBody(); }
+}
 /* ---------------- views ---------------- */
 function viewHome() {
   const loc = S.loads.filter(l => l.region === "local"), out = S.loads.filter(l => l.region === "outside");
@@ -175,14 +214,14 @@ function loadRows(region) {
 }
 function loadsTable(region) {
   const f = loadFilters(region), rows = loadRows(region);
-  const html = rows.map(l => '<tr><td class="id">#' + esc(l.id) + srcTag(l) + '</td><td>' + esc(l.cargo) + '</td><td>' + esc(l.from) + '</td><td>' + esc(l.to) + '</td><td>' + esc(truckLabel(l)) + '</td><td class="b">' + esc(l.rate) + '</td><td>' + pill(LS[l.status] || "done", l.status) + '</td><td>' + fmtDate(l.posted) + '</td>' + actBtns("loads", l.id, l.status === "Draft") + '</tr>');
-  return tableBlock(["ID", "Cargo", "Loading from", "Offloading to", "Truck type", "Rate", "Status", "Date posted", "Actions"], html, rows.length, f.page, "No loads here yet. Tap Create Load to post one.");
+  const html = rows.map(l => '<tr><td class="id">#' + esc(l.id) + srcTag(l) + '</td><td>' + esc(l.cargo) + '</td><td>' + esc(l.from) + '</td><td>' + esc(l.to) + '</td><td>' + esc(truckLabel(l)) + '</td><td class="b">' + esc(l.rate) + '</td><td>' + pill(LS[l.status] || "done", lbl(l.status)) + '</td><td>' + fmtDate(l.posted) + '</td>' + actBtns("loads", l.id, l.status === "Draft") + '</tr>');
+  return tableBlock(["ID", "Cargo", "Loading from", "Offloading to", "Truck type", "Rate", "Status", "Date posted", "Actions"], html, rows.length, f.page, "No loads here yet. Tap Create Load to post one.", rows.map(x => x.id));
 }
 function viewLoads(region) {
   const f = loadFilters(region), all = S.loads.filter(l => l.region === region), local = region === "local";
   return hero({ tag: "Load management", title: local ? "Local Loads" : "Outside Loads", sub: local ? "Manage all local loads posted on Dispatch." : "Manage all cross-border loads posted on Dispatch.", cta: "Create Load", act: "new-load" }) +
     '<div class="filters"><input class="f" data-f="q" placeholder="Search by cargo, location..." value="' + esc(f.q) + '"><select class="f" data-f="loc">' + opt(uniq(all.map(l => l.from)), f.loc, "All Locations") + '</select>' +
-    '<select class="f" data-f="type">' + opt(uniq(all.map(truckLabel)), f.type, "All Truck Types") + '</select><select class="f" data-f="status">' + opt(["Active", "Pending", "Completed", "Draft"], f.status, "All Status") + '</select>' +
+    '<select class="f" data-f="type">' + opt(uniq(all.map(truckLabel)), f.type, "All Truck Types") + '</select><select class="f" data-f="status">' + opt(LOAD_STATUS.map(([v, l]) => [v, l.replace(" (hidden)", "")]), f.status, "All Status") + '</select>' +
     '<button class="btn ghost" data-act="reset">Reset</button></div><div id="tableArea">' + loadsTable(region) + '</div>';
 }
 
@@ -197,7 +236,7 @@ function truckRows() {
 function trucksTable() {
   const f = truckFilters(), rows = truckRows();
   const html = rows.map(t => '<tr><td class="id">#' + esc(t.id) + '</td><td class="b">' + esc(t.title) + '</td><td>' + esc(typeName(t.type)) + '</td><td>' + esc(t.company || "-") + '</td><td>' + esc(t.plate || "-") + '</td><td>' + esc(t.location || "-") + '</td><td>' + esc(t.going) + '</td><td>' + pill(TS[t.status] || "done", t.status) + '</td><td>' + fmtDate(t.added) + '</td>' + actBtns("trucks", t.id) + '</tr>');
-  return tableBlock(["ID", "Truck", "Category", "Company", "Plate no.", "Location", "Going to / route", "Status", "Added on", "Actions"], html, rows.length, f.page, "No trucks yet. Tap Create Truck to list one.");
+  return tableBlock(["ID", "Truck", "Category", "Company", "Plate no.", "Location", "Going to / route", "Status", "Added on", "Actions"], html, rows.length, f.page, "No trucks yet. Tap Create Truck to list one.", rows.map(x => x.id));
 }
 function viewTrucks() {
   const f = truckFilters(), c = s => S.trucks.filter(t => t.status === s).length;
@@ -219,7 +258,7 @@ function newsTable() {
   const f = newsFilters(), rows = newsRows();
   const html = rows.map(n => '<tr><td class="id">#' + esc(n.id) + '</td><td>' + (n.imageUrl ? '<img class="thumb" src="' + esc(n.imageUrl) + '" alt="" loading="lazy">' : '<div class="thumb" style="width:84px;height:54px;display:grid;place-items:center"><span style="width:26px;height:26px;display:block">' + svg("img") + '</span></div>') + '</td>' +
     '<td class="tt"><b>' + esc(n.title) + '</b><small>' + esc((n.summary || "").slice(0, 70)) + (n.summary && n.summary.length > 70 ? "..." : "") + '</small></td><td>' + catPill(n.category) + '</td><td>' + pill(NS[n.status] || "done", n.status) + '</td><td>' + fmtDate(n.date) + '</td>' + actBtns("news", n.id) + '</tr>');
-  return tableBlock(["ID", "Image", "Title", "Category", "Status", "Published on", "Actions"], html, rows.length, f.page, "No articles yet. Tap Create Article to write one.");
+  return tableBlock(["ID", "Image", "Title", "Category", "Status", "Published on", "Actions"], html, rows.length, f.page, "No articles yet. Tap Create Article to write one.", rows.map(x => x.id));
 }
 function viewNews() {
   const f = newsFilters(), months = uniq(S.news.map(n => (n.date || "").slice(0, 7))).reverse().map(m => [m, MON[+m.slice(5, 7) - 1] + " " + m.slice(0, 4)]);
@@ -237,7 +276,7 @@ function revRows() {
 function revTable() {
   const f = revFilters(), rows = revRows();
   const html = rows.map(r => '<tr><td>' + fmtDate(r.date) + '</td><td>' + esc(SRC[r.source] || r.source) + '</td><td>' + esc(r.loadLabel || "-") + '</td><td>' + (r.loadAmount ? fmtK(r.loadAmount) : "-") + '</td><td>' + (r.pct ? r.pct + "%" : "-") + '</td><td class="b">' + fmtK(r.amount) + '</td><td>' + esc(r.note || "") + '</td>' + actBtns("revenue", r.id) + '</tr>');
-  return tableBlock(["Date", "Source", "Load / reference", "Load amount", "Commission", "Revenue", "Note", "Actions"], html, rows.length, f.page, "No revenue recorded yet. Tap Record Revenue after you get paid.");
+  return tableBlock(["Date", "Source", "Load / reference", "Load amount", "Commission", "Revenue", "Note", "Actions"], html, rows.length, f.page, "No revenue recorded yet. Tap Record Revenue after you get paid.", rows.map(x => x.id));
 }
 function sourceBars(range) {
   const days = range === "365" ? 365 : +range * (range === "90" ? 1 : 1), now = new Date(), end = U(now.getFullYear(), now.getMonth(), now.getDate()), start = end - (days - 1) * 864e5;
@@ -307,7 +346,7 @@ function confirmBox(title, text, ok, fn) {
   $("#cfOk").onclick = async () => { $("#cfOk").disabled = true; try { await fn(); closeLayer(); } catch (e) { console.error(e); toast(permMsg(e), true); $("#cfOk").disabled = false; } };
 }
 
-const ST_LOAD = ["Active", "Pending", "Completed", "Draft"];
+const ST_LOAD = LOAD_STATUS;
 function loadForm(region, ex) {
   openForm({ title: ex ? "Edit load #" + ex.id : "Create load", submit: ex ? "Save changes" : "Publish load", values: ex || { region, status: "Active", posted: todayStr() }, prefix: ex ? contactBlock(ex) : "",
     fields: [
@@ -413,6 +452,31 @@ async function saveBands() {
 }
 
 
+/* ---------------- bulk actions ---------------- */
+async function bulkRun(ids, fn) {
+  const res = await Promise.allSettled(ids.map(fn)); const ok = [], bad = [];
+  res.forEach((r, i) => (r.status === "fulfilled" ? ok : bad).push(ids[i]));
+  return { ok, bad, err: (res.find(r => r.status === "rejected") || {}).reason };
+}
+async function bulkSetStatus(status, label) {
+  const cfg = BULK[route], ids = [...selSet(route)]; if (!ids.length) return;
+  const go = async () => {
+    const r = await bulkRun(ids, id => store.save(cfg.col, id, { status }));
+    r.ok.forEach(id => { const rec = S[cfg.col].find(x => x.id === id); if (rec) rec.status = status; });
+    selSet(route).clear(); r.bad.forEach(id => selSet(route).add(id));
+    toast(r.ok.length + " " + cfg.noun + (r.ok.length === 1 ? "" : "s") + " set to " + label + (r.bad.length ? ". " + r.bad.length + " failed: " + permMsg(r.err) : ""), !!r.bad.length); render();
+  };
+  if (ids.length > 10) confirmBox("Change " + ids.length + " " + cfg.noun + "s?", "They will all be set to " + label + ".", "Change " + ids.length, go); else await go();
+}
+function bulkDelete() {
+  const cfg = BULK[route], ids = [...selSet(route)]; if (!ids.length) return;
+  confirmBox("Delete " + ids.length + " " + cfg.noun + (ids.length === 1 ? "" : "s") + "?", (cfg.col === "revenue" ? "They will be removed from your revenue totals." : "They will be removed from the website straight away.") + " This cannot be undone.", "Delete " + ids.length, async () => {
+    const r = await bulkRun(ids, async id => { await store.remove(cfg.col, id); if (cfg.col === "loads" && S.contacts[id]) { try { await store.remove("loadContacts", id); } catch (e) {} delete S.contacts[id]; } });
+    S[cfg.col] = S[cfg.col].filter(x => !r.ok.includes(x.id)); selSet(route).clear(); r.bad.forEach(id => selSet(route).add(id));
+    toast(r.ok.length + " deleted" + (r.bad.length ? ". " + r.bad.length + " failed: " + permMsg(r.err) : ""), !!r.bad.length); render();
+  });
+}
+
 /* ---------------- loads agent ---------------- */
 const srcTag = l => l.source === "agent" ? ' <span class="tag">Agent</span>' : l.source === "public-form" ? ' <span class="tag">Form</span>' : "";
 const queue = () => S.loads.filter(l => l.status === "Draft" && (l.source === "agent" || l.source === "public-form")).sort((a, b) => (b.posted || "").localeCompare(a.posted || "") || (a.id < b.id ? 1 : -1));
@@ -428,7 +492,7 @@ function contactBlock(ex) {
 }
 function queueCard(l) {
   const c = S.contacts[l.id], size = l.tonnes ? l.tonnes + " tonnes" : (l.truck || "size not stated"), fl = l.agentFlags || [];
-  return '<div class="qi"><div class="qh"><b>' + esc(l.cargo) + '</b>' + srcTag(l) + '<span class="pillx draft">Draft</span></div>' +
+  return '<div class="qi' + (selSet("agent").has(l.id) ? " sel" : "") + '"><div class="qh"><input type="checkbox" class="cb" data-sel="' + esc(l.id) + '"' + (selSet("agent").has(l.id) ? " checked" : "") + ' aria-label="Select ' + esc(l.id) + '"><b>' + esc(l.cargo) + '</b>' + srcTag(l) + '<span class="pillx draft">Draft</span></div>' +
     '<div class="qm">' + esc(l.from || "?") + ' &rarr; ' + esc(l.to || "?") + ' &middot; ' + esc(size) + ' &middot; <b>' + esc(l.rate || "no rate") + '</b>' + (l.payment ? ' &middot; ' + esc(l.payment) : "") + ' &middot; ' + (l.region === "outside" ? "Outside" : "Local") + '</div>' +
     (c && (c.name || c.phone) ? '<div class="qc">' + esc(c.name || "") + (c.phone ? ' <a href="' + waLink(c.phone) + '" target="_blank" rel="noopener">' + esc(c.phone) + '</a>' : "") + '</div>' : "") +
     (fl.length ? '<div class="flags">' + fl.map(f => '<span class="chip">' + esc(f) + '</span>').join("") + '</div>' : "") +
@@ -447,7 +511,13 @@ function viewAgent() {
     '<textarea id="agentText" class="drop" rows="7" placeholder="Example:&#10;Cement 34T Ndola to Mansa K18,000 70/30 call John 0977 123 456&#10;&#10;Maize 30T Lusaka to Ndola K19,000 50/50">' + esc(agentText) + '</textarea>' +
     '<div class="row2"><button class="btn" data-act="agent-run"' + (agentBusy ? " disabled" : "") + '>' + svg("bot") + (agentBusy ? "Working..." : "Run agent") + '</button><button class="btn ghost" data-act="agent-clear">Clear</button></div></div>' + res +
     '<div class="card panel"><h3>Awaiting your review <span class="cnt">' + q.length + '</span></h3><p class="sub">Drafts from the agent and the Add Load form. Publish when the details look right.</p>' +
-    (q.length ? '<div class="qlist">' + q.map(queueCard).join("") + '</div>' : '<div class="empty">Nothing waiting. New loads from the agent or the Add Load form will appear here.</div>') + '</div>';
+    '<div id="queueArea">' + queueBody() + '</div></div>';
+}
+function queueBody() {
+  const q = queue(), set = selSet("agent"); [...set].forEach(id => { if (!q.some(l => l.id === id)) set.delete(id); });
+  if (!q.length) return '<div class="empty">Nothing waiting. New loads from the agent or the Add Load form will appear here.</div>';
+  const n = set.size, allSel = n === q.length;
+  return '<div class="bulkwrap">' + bulkBar(q.map(l => l.id), 1) + '</div><label class="selall"><input type="checkbox" id="selAllQ"' + (allSel ? " checked" : "") + '> Select all ' + q.length + '</label><div class="qlist">' + q.map(queueCard).join("") + '</div>';
 }
 async function toggleAuto() {
   const next = !settings.autoUpload;
@@ -531,6 +601,11 @@ document.addEventListener("click", e => {
   else if (act === "new-news") newsForm();
   else if (act === "new-rev") revForm();
   else if (act === "reset") { const k = route; delete F[k]; render(); }
+  else if (act === "bulk-clear") { selSet(route).clear(); syncSel(); }
+  else if (act === "bulk-all") { currentIds().forEach(id => selSet(route).add(id)); syncSel(); }
+  else if (act === "bulk-apply") { const sel = $("#bulkStatus"); if (!sel || !sel.value) return toast("Choose a status first.", true); bulkSetStatus(sel.value, sel.options[sel.selectedIndex].text.replace(/ \(.*\)$/, "")); }
+  else if (act === "bulk-publish") bulkSetStatus("Active", "Available");
+  else if (act === "bulk-del") bulkDelete();
   else if (act === "publish") publishLoad(a.dataset.id);
   else if (act === "agent-run") runAgent();
   else if (act === "agent-clear") { agentText = ""; agentResult = null; render(); }
@@ -547,6 +622,11 @@ document.addEventListener("input", e => {
 document.addEventListener("change", e => {
   const el = e.target;
   if (el.tagName === "SELECT" && el.dataset && el.dataset.f) { const f = currentF(); f[el.dataset.f] = el.value; f.page = 1; refreshTable(); }
+  if (el.classList && el.classList.contains("cb")) { const set = selSet(route); if (el.checked) set.add(el.dataset.sel); else set.delete(el.dataset.sel); syncSel(); return; }
+  if (el.id === "selAll" || el.id === "selAllQ") {
+    const ids = currentIds(), f = currentF() || {}, page = route === "agent" ? 1 : (f.page || 1), pageIds = route === "agent" ? ids : ids.slice((page - 1) * PER, page * PER), set = selSet(route);
+    pageIds.forEach(id => el.checked ? set.add(id) : set.delete(id)); document.querySelectorAll(".cb").forEach(cb => { cb.checked = set.has(cb.dataset.sel); }); syncSel(); return;
+  }
   if (el.id === "hRange") { homeRange = el.value; render(); }
   if (el.id === "rRange") { revRange = el.value; render(); }
 });
