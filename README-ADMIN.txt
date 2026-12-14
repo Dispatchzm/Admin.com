@@ -105,3 +105,15 @@ BULK OPERATIONS (Local Loads, Outside Loads, Trucks Source, News, Revenue, Loads
      filter are never changed. Big changes (more than 10) and every Delete ask first.
    - Load status words: Available = live on the website, Taken = closed,
      Pending = assigned, Draft = hidden.
+
+USERS TAB (admin > Users)
+   Shows everyone who has registered: name, phone, email, role and date joined, with
+   quick WhatsApp / Email buttons, search, date and role filters, and a "Download list"
+   button (a CSV file that opens in Excel). The Home screen shows the total.
+   - New sign-ups are saved with all four details automatically.
+   - People who registered earlier are completed the next time they visit the website
+     while logged in (their real join date is taken from their account). Anyone who
+     never comes back stays without an email on the list until they do.
+   - Only admins can see this list. Normal users can only read their own record.
+   - You need the updated auth.js on your PUBLIC website for new sign-ups to save the
+     email and join date (upload it to your main repository).

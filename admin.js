@@ -4,7 +4,7 @@ import { DEMO, MON, esc, fmtK, todayStr, fmtDate, DEFAULT_SETTINGS, commissionPc
 const $ = (s, r = document) => r.querySelector(s);
 const PER = 8;
 let store, me = null, seeded = false, settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
-const S = { loads: [], trucks: [], news: [], revenue: [], contacts: {} };
+const S = { loads: [], trucks: [], news: [], revenue: [], contacts: {}, users: [] };
 let agentText = "", agentResult = null, agentBusy = false;
 const F = {};            // filters per view
 let route = "home", homeRange = "30", revRange = "30", keepLayer = false;
@@ -26,10 +26,12 @@ const IC = {
   bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
   pin: '<path d="M12 22s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/>',
   img: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 9"/>',
+  download: '<path d="M12 3v12M7 10l5 5 5-5M4 21h16"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.5-4 3-6 6.5-6s6 2 6.5 6M16 5a3.5 3.5 0 0 1 0 7M18 14c2.5.5 3.5 2.5 3.5 6"/>',
   bot: '<rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1"/><path d="M9 13h.01M15 13h.01M9.5 16.2h5"/>'
 };
 const svg = (n, sw) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (sw || 2) + '" stroke-linecap="round" stroke-linejoin="round">' + IC[n] + '</svg>';
-const NAV = [["home", "Home", "home"], ["local", "Local Loads", "box"], ["outside", "Outside Loads", "globe"], ["agent", "Loads Agent", "bot"], ["news", "News", "news"], ["trucks", "Trucks Source", "truck"], ["revenue", "Revenue", "chart"], ["settings", "Settings", "gear"]];
+const NAV = [["home", "Home", "home"], ["local", "Local Loads", "box"], ["outside", "Outside Loads", "globe"], ["agent", "Loads Agent", "bot"], ["news", "News", "news"], ["trucks", "Trucks Source", "truck"], ["users", "Users", "users"], ["revenue", "Revenue", "chart"], ["settings", "Settings", "gear"]];
 
 /* ---------------- tiny helpers ---------------- */
 function toast(msg, bad) { const t = document.createElement("div"); t.className = "toast" + (bad ? " bad" : ""); t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 3200); }
@@ -140,7 +142,7 @@ function wireChart(box, pts) {
 /* ---------------- shared UI pieces ---------------- */
 function hero(o) {
   return '<section class="hero' + (o.dark ? " dark" : "") + '">' + (o.tag ? '<span class="tag">' + esc(o.tag) + '</span>' : "") + '<h1>' + o.title + '</h1><p>' + esc(o.sub) + '</p>' +
-    (o.cta ? '<button class="btn cta" data-act="' + o.act + '">' + svg("plus", 2.6) + esc(o.cta) + '</button>' : "") + '</section>';
+    (o.cta ? '<button class="btn cta" data-act="' + o.act + '">' + svg(o.icon || "plus", 2.6) + esc(o.cta) + '</button>' : "") + '</section>';
 }
 function pager(total, page) {
   const pages = Math.max(1, Math.ceil(total / PER)); let b = '<button data-page="' + (page - 1) + '"' + (page <= 1 ? " disabled" : "") + ' aria-label="Previous">&lsaquo;</button>';
@@ -169,8 +171,8 @@ function bulkBar(ids, page) {
 function tableBlock(heads, rows, total, page, emptyMsg, ids) {
   if (!total) return '<div class="bulkwrap"></div><div class="card"><div class="empty">' + esc(emptyMsg) + '</div></div>';
   ids = ids || []; const start = (page - 1) * PER, slice = rows.slice(start, page * PER);
-  const body = slice.map((r, i) => { const id = ids[start + i]; return id == null ? r : r.replace("<tr>", '<tr' + (selSet(route).has(id) ? ' class="sel"' : "") + '><td class="ck">' + cbox(id) + '</td>'); });
-  return '<div class="bulkwrap">' + bulkBar(ids, page) + '</div><div class="card"><div class="tbl"><table><thead><tr><th class="ck"><input type="checkbox" id="selAll" aria-label="Select all on this page"></th>' +
+  const hasSel = !!BULK[route], body = slice.map((r, i) => { const id = ids[start + i]; return !hasSel || id == null ? r : r.replace("<tr>", '<tr' + (selSet(route).has(id) ? ' class="sel"' : "") + '><td class="ck">' + cbox(id) + '</td>'); });
+  return '<div class="bulkwrap">' + bulkBar(ids, page) + '</div><div class="card"><div class="tbl"><table><thead><tr>' + (hasSel ? '<th class="ck"><input type="checkbox" id="selAll" aria-label="Select all on this page"></th>' : "") +
     heads.map(h => '<th' + (h === "Actions" ? ' style="text-align:right"' : "") + '>' + h + '</th>').join("") + '</tr></thead><tbody>' + body.join("") + '</tbody></table></div>' + pager(total, page) + '</div>';
 }
 const currentIds = () => route === "local" || route === "outside" ? loadRows(route).map(x => x.id) : route === "trucks" ? truckRows().map(x => x.id) : route === "news" ? newsRows().map(x => x.id) : route === "revenue" ? revRows().map(x => x.id) : route === "agent" ? queue().map(x => x.id) : [];
@@ -189,11 +191,11 @@ function viewHome() {
   const stat = (cls, ic, n, lab, d) => '<div class="card stat"><div class="bd ' + cls + '">' + svg(ic) + '</div><div><b>' + n + delta(d) + '</b><span>' + lab + '</span></div></div>';
   const qn = (to, ic, t, s) => '<a href="#/' + to + '"><span class="ic">' + svg(ic) + '</span><span><b>' + t + '</b><small>' + s + '</small></span><span class="go">' + svg("arrow", 3) + '</span></a>';
   return hero({ dark: true, title: "Welcome back, " + esc(nm) + " &#128075;", sub: "Manage your logistics platform with ease." }) +
-    '<div class="stats">' + stat("b", "box", loc.length, "Local Loads", newWeek(loc, "posted")) + stat("p", "globe", out.length, "Outside Loads", newWeek(out, "posted")) +
-    stat("g", "truck", avail.length, "Available Trucks", newWeek(avail, "added")) + stat("o", "news", S.news.length, "News Articles", newWeek(S.news, "date")) + '</div>' +
+    '<div class="stats five">' + stat("b", "box", loc.length, "Local Loads", newWeek(loc, "posted")) + stat("p", "globe", out.length, "Outside Loads", newWeek(out, "posted")) +
+    stat("g", "truck", avail.length, "Available Trucks", newWeek(avail, "added")) + stat("o", "news", S.news.length, "News Articles", newWeek(S.news, "date")) + stat("t", "users", S.users.length, "Registered Users", userRows().filter(u => inLastDays(u._d, 7)).length) + '</div>' +
     '<div class="grid2"><div class="card panel"><h3>Quick Navigation</h3><p class="sub">Manage your content below.</p><div class="qn">' +
     qn("home", "home", "Home", "Overview &amp; statistics") + qn("local", "box", "Local Loads", "Manage local cargo") + qn("outside", "globe", "Outside Loads", "Manage cross-border loads") +
-    qn("news", "news", "News", "Add and edit news articles") + qn("trucks", "truck", "Trucks Source", "Update available trucks") + qn("revenue", "chart", "Revenue", "See how Dispatch earns") + '</div></div>' +
+    qn("news", "news", "News", "Add and edit news articles") + qn("trucks", "truck", "Trucks Source", "Update available trucks") + qn("users", "users", "Users", "Everyone who has registered") + qn("revenue", "chart", "Revenue", "See how Dispatch earns") + '</div></div>' +
     '<div style="display:grid;gap:20px;align-content:start">' + revPanelHTML() +
     '<div class="card panel"><h3>' + svg("bolt").replace("<svg", '<svg style="width:20px;height:20px;color:#f59e0b;vertical-align:-3px;margin-right:6px"') + 'Quick Actions</h3><p class="sub">Get things done faster.</p><div class="qa">' +
     '<button class="pr" data-act="new-load">' + svg("plus", 2.6) + 'Add Load<i>&rarr;</i></button><button data-act="new-truck">' + svg("truck") + 'Add Truck<i>&rarr;</i></button>' +
@@ -429,8 +431,8 @@ function delItem(col, id) {
   });
 }
 async function loadAll() {
-  const [l, t, n, r, st, cs] = await Promise.all([store.list("loads"), store.list("trucks"), store.list("news"), store.list("revenue").catch(() => []), store.getMeta("state"), store.list("loadContacts").catch(() => [])]);
-  S.loads = l; S.trucks = t; S.news = n; S.revenue = r; seeded = !!(st && st.seeded); S.contacts = {}; cs.forEach(c => { S.contacts[c.id] = c; });
+  const [l, t, n, r, st, cs, us] = await Promise.all([store.list("loads"), store.list("trucks"), store.list("news"), store.list("revenue").catch(() => []), store.getMeta("state"), store.list("loadContacts").catch(() => []), store.list("users").catch(() => [])]);
+  S.loads = l; S.trucks = t; S.news = n; S.revenue = r; seeded = !!(st && st.seeded); S.contacts = {}; cs.forEach(c => { S.contacts[c.id] = c; }); S.users = us;
   const s = await store.getMeta("settings"); if (s && Array.isArray(s.bands) && s.bands.length === 3) settings = { ...settings, bands: s.bands.map(b => ({ from: +b.from || 0, pct: +b.pct || 0 })) };
   settings.autoUpload = !!(s && s.autoUpload);
 }
@@ -451,6 +453,42 @@ async function saveBands() {
   try { await store.setMeta("settings", { bands: b }); settings = { ...settings, bands: b }; toast("Rates saved"); } catch (e) { toast(permMsg(e), true); }
 }
 
+
+
+/* ---------------- users ---------------- */
+const ROLES = ["Customer with a load", "Transporter with a truck", "Both"];
+const joinedISO = u => { if (typeof u.joined === "string" && u.joined) return u.joined; const c = u.createdAt; if (c && typeof c.toDate === "function") return c.toDate().toISOString(); if (c && c.seconds) return new Date(c.seconds * 1000).toISOString(); return ""; };
+const localDay = iso => { const d = new Date(iso); return iso && !isNaN(d) ? d.getFullYear() + "-" + pad(d.getMonth() + 1, 2) + "-" + pad(d.getDate(), 2) : ""; };
+function userRows() {
+  const f = F.users || (F.users = { q: "", month: "", role: "", page: 1 }), q = norm(f.q);
+  return S.users.map(u => { const iso = joinedISO(u); return { ...u, _iso: iso, _d: localDay(iso) }; })
+    .filter(u => (!f.month || u._d.slice(0, 7) === f.month) && (!f.role || u.role === f.role) && (!q || norm([u.name, u.phone, u.email].join(" ")).includes(q)))
+    .sort((a, b) => (b._iso || "").localeCompare(a._iso || "") || (a.id < b.id ? -1 : 1));
+}
+function usersTable() {
+  const f = F.users, rows = userRows();
+  const html = rows.map(u => '<tr><td class="b">' + (u.name ? esc(u.name) : '<span class="mut">(no name)</span>') + '</td><td>' + (u.phone ? esc(u.phone) : "-") + '</td><td>' + (u.email ? esc(u.email) : "-") + '</td><td>' + esc(u.role || "-") + '</td><td>' + (u._d ? fmtDate(u._d) : "-") + '</td>' +
+    '<td class="act">' + (u.phone ? '<a class="ib pub" href="' + waLink(u.phone) + '" target="_blank" rel="noopener">WhatsApp</a>' : "") + (u.email ? '<a class="ib" href="mailto:' + esc(u.email) + '">Email</a>' : "") + '</td></tr>');
+  return tableBlock(["Name", "Phone", "Email", "Role", "Date joined", "Contact"], html, rows.length, f.page, "No users match. Registered users appear here after they sign up.", rows.map(u => u.id));
+}
+function viewUsers() {
+  const all = userRows(), f = F.users, week = all.filter(u => inLastDays(u._d, 7)).length, mo = todayStr().slice(0, 7), month = S.users.map(u => localDay(joinedISO(u))).filter(d => d.slice(0, 7) === mo).length;
+  const transporters = S.users.filter(u => /transporter|both/i.test(u.role || "")).length;
+  const stat = (cls, ic, n, l) => '<div class="card stat"><div class="bd ' + cls + '">' + svg(ic) + '</div><div><b>' + n + '</b><span>' + l + '</span></div></div>';
+  const months = uniq(S.users.map(u => localDay(joinedISO(u)).slice(0, 7))).reverse().map(m => [m, MON[+m.slice(5, 7) - 1] + " " + m.slice(0, 4)]);
+  return hero({ tag: "User management", title: "Users", sub: "Everyone who has registered on Dispatch.", cta: "Download list", act: "export-users", icon: "download" }) +
+    '<div class="stats">' + stat("t", "users", S.users.length, "Registered users") + stat("b", "bolt", week, "Joined this week") + stat("g", "chart", month, "Joined this month") + stat("p", "truck", transporters, "Transporters") + '</div>' +
+    '<div class="filters"><input class="f" data-f="q" placeholder="Search name, phone or email..." value="' + esc(f.q) + '"><select class="f" data-f="month">' + opt(months, f.month, "All Dates") + '</select><select class="f" data-f="role">' + opt(ROLES, f.role, "All Roles") + '</select><button class="btn ghost" data-act="reset">Reset</button></div>' +
+    '<div id="tableArea">' + usersTable() + '</div>';
+}
+function exportUsers() {
+  const rows = userRows(); if (!rows.length) return toast("There are no users to download.", true);
+  const safe = s => { s = String(s == null ? "" : s); return /^[=+\-@\t\r]/.test(s) && !/^\+\d[\d ]*$/.test(s) ? "'" + s : s; }, q = s => '"' + safe(s).replace(/"/g, '""') + '"';
+  const csv = "\ufeff" + [["Name", "Phone", "Email", "Role", "Date joined"].map(q).join(",")].concat(rows.map(u => [u.name, u.phone, u.email, u.role, u._d].map(q).join(","))).join("\r\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" }), el = document.createElement("a");
+  el.href = URL.createObjectURL(blob); el.download = "dispatch-users-" + todayStr() + ".csv"; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(el.href), 2000);
+  toast(rows.length + " user" + (rows.length === 1 ? "" : "s") + " downloaded");
+}
 
 /* ---------------- bulk actions ---------------- */
 async function bulkRun(ids, fn) {
@@ -554,13 +592,13 @@ function render() {
   const v = $("#view"), r = route;
   $("#nav").innerHTML = NAV.map(([k, l, ic]) => '<a href="#/' + k + '" class="' + (k === r ? "on" : "") + '">' + svg(ic) + l + (k === "agent" && queue().length ? '<b class="nb">' + queue().length + '</b>' : "") + '</a>').join("") + '<hr><button id="lo">' + svg("logout") + 'Logout</button>';
   $("#lo").onclick = () => store.logout();
-  v.innerHTML = r === "home" ? viewHome() : r === "agent" ? viewAgent() : r === "local" || r === "outside" ? viewLoads(r) : r === "news" ? viewNews() : r === "trucks" ? viewTrucks() : r === "revenue" ? viewRevenue() : viewSettings();
+  v.innerHTML = r === "home" ? viewHome() : r === "agent" ? viewAgent() : r === "users" ? viewUsers() : r === "local" || r === "outside" ? viewLoads(r) : r === "news" ? viewNews() : r === "trucks" ? viewTrucks() : r === "revenue" ? viewRevenue() : viewSettings();
   v.querySelectorAll(".chart").forEach((c, i) => { const rr = revCompute(r === "home" ? homeRange : revRange); wireChart(c, rr.pts); });
   updateBell();
 }
 function refreshTable() {
   const area = $("#tableArea"); if (!area) return;
-  area.innerHTML = route === "local" || route === "outside" ? loadsTable(route) : route === "trucks" ? trucksTable() : route === "news" ? newsTable() : revTable();
+  area.innerHTML = route === "local" || route === "outside" ? loadsTable(route) : route === "trucks" ? trucksTable() : route === "users" ? usersTable() : route === "news" ? newsTable() : revTable();
 }
 function currentF() { return route === "local" || route === "outside" ? F[route] : F[route]; }
 function onRoute() {
@@ -610,6 +648,7 @@ document.addEventListener("click", e => {
   else if (act === "agent-run") runAgent();
   else if (act === "agent-clear") { agentText = ""; agentResult = null; render(); }
   else if (act === "toggle-auto") toggleAuto();
+  else if (act === "export-users") exportUsers();
   else if (act === "import") doImport();
   else if (act === "export") doExport();
   else if (act === "save-bands") saveBands();

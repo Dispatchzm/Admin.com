@@ -48,9 +48,15 @@ function demoRevenue() {
   return out.sort((a, b) => a.date < b.date ? 1 : -1);
 }
 
+function demoUsers() {
+  const names = ["Chanda Mwila", "Mutale Banda", "Bwalya Phiri", "Natasha Zulu", "Joseph Tembo", "Mwape Lungu", "Grace Mumba", "Peter Chola", "Thandiwe Ngoma", "Kelvin Sakala", "Ruth Kunda", "Moses Daka", "Esther Musonda", "Isaac Mulenga"];
+  const roles = ["Transporter with a truck", "Customer with a load", "Transporter with a truck", "Both"], now = new Date();
+  return names.map((n, i) => { const d = new Date(now); d.setDate(d.getDate() - Math.floor(i * i * 0.37 + i * 2.4)); d.setHours(8 + i % 9, (i * 17) % 60, 0, 0);
+    return { id: "demo-user-" + pad(i + 1, 2), name: n, phone: "+2609700000" + pad(i + 1, 2), email: n.toLowerCase().replace(/[^a-z]+/g, ".") + "@example.com", role: roles[i % roles.length], joined: d.toISOString() }; });
+}
 function demoStore(W) {
   const seed = seedFromStatic(W);
-  const data = { loads: seed.loads, trucks: seed.trucks, news: seed.news, revenue: demoRevenue(), loadContacts: [] };
+  const data = { loads: seed.loads, trucks: seed.trucks, news: seed.news, revenue: demoRevenue(), loadContacts: [], users: demoUsers() };
   const meta = { state: { seeded: true } };
   return {
     mode: "demo",

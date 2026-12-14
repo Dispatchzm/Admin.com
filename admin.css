@@ -254,3 +254,16 @@ a{color:inherit}
 .selall{display:flex;align-items:center;gap:10px;font-weight:700;font-size:14px;margin:4px 0 12px;cursor:pointer}
 .qi.sel{border-color:var(--blue);background:#f3f7ff}
 .qh .cb{margin-right:4px}
+
+/* ---------- users ---------- */
+.bd.t{background:#dff6f6;color:#0f8b8d}
+.mut{color:var(--mut)}
+a.ib{text-decoration:none}
+.stats.five{grid-template-columns:repeat(5,1fr)}
+.stats.five .stat{padding:14px 14px;gap:12px}
+.stats.five .stat .bd{width:48px;height:48px;border-radius:14px}.stats.five .stat .bd svg{width:26px;height:26px}
+.stats.five .stat b{font-size:26px}.stats.five .stat span{font-size:13px}
+@media(max-width:1250px){.stats.five{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:900px){.stats.five{grid-template-columns:1fr 1fr}}
+@media(max-width:560px){.stats.five{grid-template-columns:1fr}}
+.side{overflow-y:auto}
